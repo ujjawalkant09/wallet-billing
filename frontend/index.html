@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Astro Consult – talk to an astrologer</title>
+  <link rel="stylesheet" href="/ui/style.css">
+  <script>
+    // Already logged in (this tab)? Hide the login form until the saved login is checked,
+    // so a page refresh doesn't flash the login page.
+    if (sessionStorage.getItem("access")) document.documentElement.classList.add("booting");
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Astro Consult</div>
+    <div id="whoami" class="whoami hidden">
+      <span id="who-name"></span>
+      <span id="who-role" class="pill"></span>
+      <button id="logout" class="btn ghost small">Log out</button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast hidden"></div>
+  <div id="boot" class="boot muted">Loading…</div>
+
+  <!-- ===================== Login / Register ===================== -->
+  <main id="auth-view" class="auth">
+    <section class="card auth-card">
+      <div class="tabs">
+        <button class="tab active" data-tab="login">Log in</button>
+        <button class="tab" data-tab="register">Register</button>
+      </div>
+
+      <form id="login-form" class="form">
+        <label>Username <input name="username" required autocomplete="username"></label>
+        <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+        <button class="btn primary" type="submit">Log in</button>
+        <p class="hint">Demo accounts (create them with <code>python manage.py seed_demo</code>):
+          <code>alice</code> (user), <code>drbob</code> and <code>drmeera</code> (astrologers),
+          password <code>astro-demo-2468</code>. Tip: log in as each one in a different tab.</p>
+      </form>
+
+      <form id="register-form" class="form hidden">
+        <label>Username <input name="username" required autocomplete="username"></label>
+        <label>Password <input name="password" type="password" required autocomplete="new-password"
+          placeholder="at least 8 characters"></label>
+        <label>I am a
+          <select name="role" id="reg-role">
+            <option value="USER">User (I want to consult an astrologer)</option>
+            <option value="PROVIDER">Astrologer (I give consultations)</option>
+          </select>
+        </label>
+        <label id="rate-field" class="hidden">Consultation fee per minute (₹)
+          <input name="rate_per_minute" type="number" min="1" step="0.01" placeholder="e.g. 50">
+        </label>
+        <button class="btn primary" type="submit">Create account</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- ===================== Dashboard ===================== -->
+  <main id="app-view" class="grid hidden">
+
+    <!-- Live call panel (shown while a session is in progress) -->
+    <section id="live" class="card live hidden">
+      <div class="live-head">
+        <h2>Live call <span id="live-title" class="muted"></span></h2>
+        <span id="live-socket" class="pill">connecting…</span>
+      </div>
+      <div class="live-stats">
+        <div><div class="big" id="live-timer">00:00</div><div class="muted">talk time</div></div>
+        <div><div class="big" id="live-minutes">0</div><div class="muted">minutes paid so far</div></div>
+        <div><div class="big" id="live-amount">₹0.00</div><div class="muted">charged so far</div></div>
+        <div><div class="big" id="live-left">–</div><div class="muted">extra minutes balance covers</div></div>
+      </div>
+      <p id="live-explain" class="hint"></p>
+      <div id="live-warning" class="banner warn hidden"></div>
+      <div class="row">
+        <button id="live-end" class="btn danger">End call</button>
+        <span class="muted small">Billing runs on the server every 10 s; this panel updates by push.</span>
+      </div>
+      <ul id="live-log" class="log"></ul>
+    </section>
+
+    <!-- Call-ended overlay -->
+    <div id="ended" class="overlay hidden">
+      <div class="card ended-card">
+        <div class="ended-icon">📴</div>
+        <h2>Call ended</h2>
+        <p id="ended-text"></p>
+        <button id="ended-ok" class="btn primary">OK</button>
+      </div>
+    </div>
+
+    <!-- USER: wallet -->
+    <section class="card user-only">
+      <h2>Wallet</h2>
+      <div class="balance" id="balance">₹0.00</div>
+      <form id="recharge-form" class="row">
+        <input name="amount" type="number" min="1" step="0.01" placeholder="Amount (₹)" required>
+        <button class="btn primary" type="submit">Recharge</button>
+      </form>
+      <div class="row quick">
+        <button class="btn ghost small" data-amount="100">+₹100</button>
+        <button class="btn ghost small" data-amount="250">+₹250</button>
+        <button class="btn ghost small" data-amount="500">+₹500</button>
+      </div>
+      <p class="hint">A recharge starts as <b>pending</b>. The (mock) payment gateway then confirms it.
+        Press "Pay" to play the gateway; pressing it twice still credits only once.</p>
+      <ul id="recharges" class="list"></ul>
+    </section>
+
+    <!-- USER: book -->
+    <section class="card user-only">
+      <h2>Talk to an astrologer</h2>
+      <form id="book-form" class="form">
+        <label>Astrologer <select name="provider" id="provider-select" required></select></label>
+        <label>Topic <input name="topic" maxlength="200" placeholder="e.g. career, marriage, kundli reading"></label>
+        <p class="hint" id="book-hint"></p>
+        <button class="btn primary" type="submit">Request consultation</button>
+      </form>
+    </section>
+
+    <!-- PROVIDER: profile -->
+    <section class="card provider-only">
+      <h2>Your astrologer profile</h2>
+      <p>Consultation fee: <b id="my-rate"></b> per minute. Users are charged this for every started minute.</p>
+      <p class="hint">Consultations that users request with you appear in the list. When you accept,
+        the call starts automatically for the user. This list refreshes every few seconds.</p>
+    </section>
+
+    <!-- Sessions -->
+    <section class="card wide">
+      <div class="row between">
+        <h2>Consultations</h2>
+        <button id="refresh" class="btn ghost small">↻ Refresh</button>
+      </div>
+      <table class="table">
+        <thead><tr><th>#</th><th id="col-other">With</th><th>Topic</th><th>Status</th><th>Billed</th><th></th></tr></thead>
+        <tbody id="sessions"></tbody>
+      </table>
+      <p id="no-sessions" class="muted hidden">No consultations yet.</p>
+    </section>
+
+    <!-- USER: ledger -->
+    <section class="card wide user-only">
+      <h2>Transactions</h2>
+      <table class="table">
+        <thead><tr><th>When</th><th>Type</th><th>Description</th><th class="num">Amount</th><th class="num">Balance</th></tr></thead>
+        <tbody id="txns"></tbody>
+      </table>
+      <p id="no-txns" class="muted hidden">No transactions yet.</p>
+    </section>
+  </main>
+
+  <footer class="foot muted small">
+    API: <a href="/api/docs/" target="_blank">Swagger</a> · <a href="/api/redoc/" target="_blank">ReDoc</a>
+  </footer>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

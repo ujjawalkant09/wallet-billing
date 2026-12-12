@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Tests only
+freezegun==1.5.5
